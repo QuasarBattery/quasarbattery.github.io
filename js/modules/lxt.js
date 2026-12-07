@@ -166,7 +166,7 @@
         const voltages = responses.map((r) => u16le(r, 2) / 1000);
         const vPack = voltages.reduce((a, b) => a + b, 0);
         const vDiff = Math.round((Math.max(...voltages) - Math.min(...voltages)) * 100) / 100;
-        const tCell = u16le(temp, 2) / 100;
+        const tCell = (u16le(temp, 2) - 2731) / 10;
         batteryData = {
           "Pack Voltage": vPack,
           "Cell 1 Voltage": voltages[0],
@@ -183,8 +183,8 @@
         const vPack = u16le(response, 2) / 1000;
         const voltages = [4, 6, 8, 10, 12].map((o) => u16le(response, o) / 1000);
         const vDiff = Math.round((Math.max(...voltages) - Math.min(...voltages)) * 100) / 100;
-        const tCell = u16le(response, 16) / 100;
-        const tMosfet = u16le(response, 18) / 100;
+        const tCell = (u16le(response, 16) - 2731) / 10;
+        const tMosfet = (u16le(response, 18) - 2731) / 10;
         batteryData = {
           "Pack Voltage": vPack,
           "Cell 1 Voltage": voltages[0],
