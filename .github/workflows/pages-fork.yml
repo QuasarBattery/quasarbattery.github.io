@@ -37,18 +37,25 @@ jobs:
           mkdir -p _site
           cp -r index.html obi.html download.html css js firmware assets _site/
 
-      # Private pages are not kept in this public repository. Each is stored
-      # base64-encoded in a repository secret together with its path, and is
-      # added to the built site only. Skipped when the secrets are not set.
-      - name: Add private pages
+      # Private files (pages, firmware images) are not kept in this public
+      # repository. Each is stored base64-encoded in a repository secret
+      # together with its path, and is added to the built site only. A pair
+      # whose secrets are not set is skipped.
+      - name: Add private files
         env:
           PAGE_1: ${{ secrets.PRIVATE_PAGE_1 }}
           PAGE_1_PATH: ${{ secrets.PRIVATE_PAGE_1_PATH }}
+          FILE_1: ${{ secrets.PRIVATE_FILE_1 }}
+          FILE_1_PATH: ${{ secrets.PRIVATE_FILE_1_PATH }}
         run: |
-          if [ -n "$PAGE_1" ] && [ -n "$PAGE_1_PATH" ]; then
-            mkdir -p "_site/$(dirname "$PAGE_1_PATH")"
-            printf '%s' "$PAGE_1" | base64 -d > "_site/$PAGE_1_PATH"
-          fi
+          add() {
+            if [ -n "$1" ] && [ -n "$2" ]; then
+              mkdir -p "_site/$(dirname "$2")"
+              printf '%s' "$1" | base64 -d > "_site/$2"
+            fi
+          }
+          add "$PAGE_1" "$PAGE_1_PATH"
+          add "$FILE_1" "$FILE_1_PATH"
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
