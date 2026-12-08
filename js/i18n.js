@@ -51,7 +51,9 @@
      inside running text are turned into plain text at the end of this file. */
   var hideSetup = document.createElement("style");
   hideSetup.textContent =
-    '.nav-links a[href$="setup.html"], .hero-actions a[href$="setup.html"] { display: none; }';
+    '.nav-links a[href$="setup.html"], .hero-actions a[href$="setup.html"] { display: none; }' +
+    /* The "Download" menu item (desktop app) is hidden on this site too. */
+    '.nav-links a[href$="download.html"] { display: none; }';
   document.head.appendChild(hideSetup);
 
   /* English mode: only the brand changes. */
