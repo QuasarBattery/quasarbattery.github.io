@@ -1,17 +1,15 @@
 /* QuasarBattery fork only (not part of upstream): "Reset charge count" button
-   for the LXT module.
+   for the LXT module, available only with the QuasarOBI reader firmware.
 
    Kept out of the upstream files so nightly upstream merges stay conflict-free:
    the button is injected into the LXT widget by wrapping its createWidget(),
    and the raw serial connection is taken from SerialConnection.start().
 
-   Write order (synrais; verified on BL1815N and BL1830B, see the lxt_emulator
-   docs): CC D9 96 A5 (test mode) -> CC F0 00 (arm, returns the message) ->
-   33 0F 00 + 32 bytes -> 33 55 A5 (store) -> CC D9 FF FF (exit).
-   Both the arm step and a short EN pause are required: ArduinoOBI drops EN
-   between USB frames until the next frame has arrived, so frame i is sent as
-   soon as the responses up to frame i-2 are in. The store frame goes out only
-   after the arm response has been checked. */
+   QuasarOBI firmware commands (stock ArduinoOBI answers both with "cmd 00"):
+     40          -> 'Q' 'B' <protocol> 00   identify
+     41 + 32 B   -> <status> <detail>       write the battery message: test mode,
+                                            CC F0 00 arm, 33 0F 00, 33 55 A5, exit,
+                                            all with EN held high. */
 (function () {
   "use strict";
 
@@ -103,59 +101,34 @@
     });
   }
 
-  /* ---- write ---- */
-  async function writeMessage(msg, expect) {
-    const TM_OFF = [0xcc, [0xd9, 0xff, 0xff], 1];
-    const steps = [
-      ["tm", [0xcc, [0xd9, 0x96, 0xa5], 1]],
-      ["arm", [0xcc, [0xf0, 0x00], 32]],
-      ["write", [0x33, [0x0f, 0x00].concat(Array.from(msg)), 0]],
-      ["store", [0x33, [0x55, 0xa5], 0]],
-      ["exit", TM_OFF],
-    ];
-    let sent = 0;
-    let got = 0;
-    let inTestMode = false;
-
-    async function receive() {
-      const [name, [cmd, , rspLen]] = steps[got++]; /* counted even if it times out */
-      const r = await recv(cmd, rspLen);
-      if (name === "tm") {
-        inTestMode = true;
-        if (!same(r, [0x06])) throw new Error("Test mode was not confirmed (" + hexDump(r) + ")");
-      } else if (name === "arm") {
-        if (r.every((b) => b === 0xff) || !same(r.slice(0, 8), expect.slice(0, 8)) || !sumsOk(r)) {
-          throw new Error("The battery did not return its message to the arm command");
-        }
-      } else if (name === "exit") {
-        inTestMode = false;
-      }
-    }
-
+  /* ---- QuasarOBI firmware ---- */
+  async function isQuasarFirmware() {
     conn.clear();
-    try {
-      for (let i = 0; i < steps.length; i++) {
-        while (got < i - 1) await receive();
-        await send(...steps[i][1]);
-        sent++;
-      }
-      while (got < steps.length) await receive();
-    } catch (e) {
-      /* Collect the responses still pending, then leave test mode. The store
-         frame is never sent once the arm check has failed. */
-      try {
-        while (got < sent) {
-          try {
-            await receive();
-          } catch (e2) {
-            if (!live()) throw e2;
-          }
-        }
-        if (inTestMode && sent < steps.length) await request(...TM_OFF);
-      } catch (e3) {
-        debug.error("Could not leave test mode: " + e3.message);
-      }
-      throw e;
+    await send(0x40, [], 4);
+    const r = await conn.read(6, 1500); /* stock firmware sends only 40 00 */
+    debug.recv("<< " + hexDump(r));
+    await sleep(50);
+    conn.clear();
+    return r.length === 6 && r[0] === 0x40 && r[1] === 4 && r[2] === 0x51 && r[3] === 0x42 && r[4] >= 1;
+  }
+
+  const WRITE_ERRORS = {
+    1: "The reader rejected the new battery message",
+    2: "Test mode was not confirmed",
+    3: "The battery did not return its message to the arm command",
+    4: "The message was written, but leaving test mode was not confirmed",
+  };
+
+  async function writeMessage(msg) {
+    conn.clear();
+    await send(0x41, Array.from(msg), 2);
+    const r = await conn.read(4, 8000);
+    debug.recv("<< " + hexDump(r));
+    if (r.length !== 4 || r[0] !== 0x41 || r[1] !== 2) {
+      throw new Error("No valid response from the reader (command 41)");
+    }
+    if (r[2] !== 0) {
+      throw new Error((WRITE_ERRORS[r[2]] || "Write failed") + " (" + hexDump(r.slice(2)) + ")");
     }
   }
 
@@ -194,7 +167,7 @@
 
       const msg = Uint8Array.from(a.msg);
       setCycles(msg, 0);
-      await writeMessage(msg, a.msg);
+      await writeMessage(msg);
       await sleep(3500);
 
       const c = await readMessage();
@@ -225,6 +198,7 @@
     const button = document.createElement("button");
     button.dataset.action = "reset-cycles";
     button.disabled = true;
+    button.style.display = "none"; /* shown only for the QuasarOBI firmware; tool.css sets display: block */
     button.textContent = "Reset charge count";
     after.insertAdjacentElement("afterend", button);
     button.addEventListener("click", () => resetCycles(button, widget));
@@ -232,7 +206,16 @@
     const origRead = widget.readBattery;
     widget.readBattery = async function () {
       const ok = await origRead.apply(this, arguments);
-      if (ok) button.disabled = false;
+      if (ok && live()) {
+        let ours = false;
+        try {
+          ours = await isQuasarFirmware();
+        } catch (e) {
+          debug.error("Firmware check failed: " + e.message);
+        }
+        button.style.display = ours ? "" : "none";
+        button.disabled = !ours;
+      }
       return ok;
     };
     return widget;

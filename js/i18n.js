@@ -227,8 +227,13 @@
     "Reset to 0": "Обнулить",
     "Cancel": "Отмена",
     "Charge count reset to 0": "Счётчик циклов заряда обнулён",
+    "The reader rejected the new battery message": "Устройство отклонило новое сообщение аккумулятора",
+    "Test mode was not confirmed": "Аккумулятор не подтвердил тестовый режим",
     "The battery did not return its message to the arm command":
       "Аккумулятор не вернул своё сообщение на команду подготовки записи — запись не выполнялась",
+    "The message was written, but leaving test mode was not confirmed":
+      "Сообщение записано, но выход из тестового режима не подтверждён — переустановите аккумулятор",
+    "Write failed": "Запись не удалась",
     "Lost communication while resetting the charge count:": "Ошибка при обнулении счётчика циклов:",
     "The battery message differs between two reads. Reinsert the battery and read it again.":
       "Сообщение аккумулятора различается между двумя чтениями. Переустановите аккумулятор и считайте его заново.",
@@ -428,7 +433,7 @@
     [/^The charge count was not reset\. Battery message now: ([0-9A-F ]+) Before: ([0-9A-F ]+)$/,
       "Счётчик не обнулён. Сообщение аккумулятора сейчас:\n$1\n\nДо записи:\n$2"],
     [/^No valid response from the reader \(command (\w+)\)$/, "Нет корректного ответа от диагностического устройства (команда $1)"],
-    [/^Test mode was not confirmed \((.*)\)$/, "Аккумулятор не подтвердил тестовый режим ($1)"],
+    [/^(.+) \(([0-9A-F]{2} [0-9A-F]{2})\)$/, "$1 ($2)"],
     [/^Cell (\d) Voltage$/, "Напряжение ячейки $1"],
     [/^Temperature Sensor (\d)$/, "Датчик температуры $1"],
     [/^(\d+\.\d)Ah$/, "$1 А·ч"],
