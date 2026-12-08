@@ -138,7 +138,7 @@
     "Results": "Результаты",
     "Battery module": "Модуль аккумулятора",
     "Interface": "Интерфейс",
-    "Reset board on connect": "Рестарт считывателя при подключении",
+    "Reset board on connect": "Рестарт при подключении",
     "Connect the Arduino": "Подключите диагностическое устройство",
     "Plug the Arduino into USB (the OBI firmware must already be flashed), then click Connect.":
       "Подключите диагностическое устройство к USB (прошивка OBI уже должна быть залита) и нажмите «Подключить».",
