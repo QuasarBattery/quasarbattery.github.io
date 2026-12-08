@@ -25,6 +25,28 @@
 
   const live = () => conn && !conn.closed;
 
+  /* ---- version suffix: QuasarOBI answers the version command with 4 bytes,
+     "0.2.5" + 'q'. Upstream reads 3; take the 4th here and show it. ---- */
+  let versionSuffix = "";
+  const origRead = SerialConnection.prototype.read;
+  SerialConnection.prototype.read = async function (n) {
+    const r = await origRead.apply(this, arguments);
+    if (n === 5 && r.length === 5 && r[0] === 0x01 && r[1] === 4) {
+      const extra = await origRead.call(this, 1, 500);
+      versionSuffix = extra.length === 1 && extra[0] === 0x71 ? "q" : "";
+    } else if (n === 5 && r.length === 5 && r[0] === 0x01) {
+      versionSuffix = "";
+    }
+    return r;
+  };
+  const versionLabel = document.getElementById("interface-version");
+  if (versionLabel) {
+    new MutationObserver(() => {
+      const t = versionLabel.textContent;
+      if (versionSuffix && /\d+\.\d+\.\d+$/.test(t)) versionLabel.textContent = t + versionSuffix;
+    }).observe(versionLabel, { childList: true, characterData: true, subtree: true });
+  }
+
   async function send(cmd, data, rspLen) {
     const frame = [0x01, data.length, rspLen, cmd].concat(data);
     debug.send(">> " + hexDump([cmd].concat(data)));
