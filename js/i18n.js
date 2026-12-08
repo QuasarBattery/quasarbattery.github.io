@@ -222,6 +222,19 @@
     "Rows copied to clipboard": "Строки скопированы в буфер обмена",
     "Could not access the clipboard.": "Нет доступа к буферу обмена.",
 
+    /* ---- js/lxt-cycles.js (fork only) ---- */
+    "Reset charge count": "Обнулить счётчик циклов заряда",
+    "Reset to 0": "Обнулить",
+    "Cancel": "Отмена",
+    "Charge count reset to 0": "Счётчик циклов заряда обнулён",
+    "The battery did not return its message to the arm command":
+      "Аккумулятор не вернул своё сообщение на команду подготовки записи — запись не выполнялась",
+    "Lost communication while resetting the charge count:": "Ошибка при обнулении счётчика циклов:",
+    "The battery message differs between two reads. Reinsert the battery and read it again.":
+      "Сообщение аккумулятора различается между двумя чтениями. Переустановите аккумулятор и считайте его заново.",
+    "The battery message checksums are invalid. The charge count was not changed.":
+      "Контрольные суммы сообщения аккумулятора неверны. Счётчик не изменён.",
+
     /* ---- setup.html ---- */
     "Build the interface, wire it to a battery, and flash the firmware — then read your pack with OBI-1. Everything runs in your browser.":
       "Соберите интерфейс, подключите его к аккумулятору и залейте прошивку — затем считайте аккумулятор с помощью OBI-1. Всё работает в браузере.",
@@ -409,6 +422,13 @@
       "Не удалось получить корректный ответ за $1 попыток. Убедитесь, что диагностическое устройство подключено и аккумулятор вставлен."],
     [/^Battery is present but the model is not supported\. Last error: (.*)$/,
       "Аккумулятор обнаружен, но модель не поддерживается.\n\nПоследняя ошибка: $1"],
+    /* js/lxt-cycles.js (fork only) */
+    [/^Charge count: (\d+) → 0\. Current battery message \(save it to restore the count\): ([0-9A-F ]+) Do not remove the battery during the write\.$/,
+      "Циклы заряда: $1 → 0.\n\nТекущее сообщение аккумулятора (сохраните его, чтобы при необходимости вернуть счётчик):\n$2\n\nНе вынимайте аккумулятор во время записи."],
+    [/^The charge count was not reset\. Battery message now: ([0-9A-F ]+) Before: ([0-9A-F ]+)$/,
+      "Счётчик не обнулён. Сообщение аккумулятора сейчас:\n$1\n\nДо записи:\n$2"],
+    [/^No valid response from the reader \(command (\w+)\)$/, "Нет корректного ответа от диагностического устройства (команда $1)"],
+    [/^Test mode was not confirmed \((.*)\)$/, "Аккумулятор не подтвердил тестовый режим ($1)"],
     [/^Cell (\d) Voltage$/, "Напряжение ячейки $1"],
     [/^Temperature Sensor (\d)$/, "Датчик температуры $1"],
     [/^(\d+\.\d)Ah$/, "$1 А·ч"],
