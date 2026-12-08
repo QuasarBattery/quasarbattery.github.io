@@ -1,0 +1,7 @@
+/* QuasarBattery fork only (not part of upstream). */
+
+/* Results table: show every row, no vertical scroll area. Overflow stays
+   auto so a narrow screen still scrolls the table sideways. */
+.table-wrap {
+  max-height: none;
+}
