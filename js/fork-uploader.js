@@ -72,14 +72,13 @@
       const r = await readVersion(port);
       if (r.length >= 5 && r[0] === 0x01 && r[1] >= 3) {
         quasar = r[1] >= 4 && r[5] === 0x71;
-        log("Firmware on the board: " + r[2] + "." + r[3] + "." + r[4] + (quasar ? "q" : ""), "l-ok");
+        log("Firmware on the board: " + r[2] + "." + r[3] + "." + r[4], "l-ok");
       } else {
         log("No OBI firmware answered on the board — flashing the stock firmware.", "l-info");
       }
     } catch (e) {
       log("Could not read the firmware version (" + e.message + ") — flashing the stock firmware.", "l-warn");
     }
-    if (quasar) log("QuasarOBI detected — flashing firmware/quasar.hex.", "l-ok");
     return port;
   };
 
