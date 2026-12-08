@@ -74,7 +74,8 @@
   var RU = {
     "Open Battery <1>Information</1>": "Quasar<1>Battery</1>",
     "Open Battery Information": "QuasarBattery",
-    "OBI-1 · Open Battery Information": "OBI-1 · QuasarBattery",
+    "OBI-1 · Open Battery Information": "Диагностика · QuasarBattery",
+    "OBI-1": "Диагностика",
     /* ---- navigation, footer, shared ---- */
     "Home": "Главная",
     "Get started": "Начало работы",
@@ -122,7 +123,7 @@
       "Подключите диагностическое устройство к аккумулятору по <1>схеме подключения</1>.",
     "Connect the board": "Подключите диагностическое устройство",
     "Open OBI-1, pick your Arduino, and press Connect. The board resets and identifies itself automatically.":
-      "Откройте OBI-1, выберите диагностическое устройство и нажмите «Подключить». Оно перезагрузится и определится автоматически.",
+      "Откройте «Диагностику», выберите диагностическое устройство и нажмите «Подключить». Оно перезагрузится и определится автоматически.",
     "Read the battery": "Считайте данные аккумулятора",
     "Insert a battery, press Read battery, and see cell voltages, temperatures, charge cycles, and status at a glance.":
       "Вставьте аккумулятор, нажмите «Считать данные» — и увидите напряжения ячеек, температуры, число циклов заряда и состояние.",
@@ -143,7 +144,7 @@
       "Подключите диагностическое устройство к USB (прошивка OBI уже должна быть залита) и нажмите «Подключить».",
     "Web Serial not supported": "Web Serial не поддерживается",
     "This browser can't access the serial port, so the browser version of OBI-1 can't connect to the Arduino. Use the <1>desktop app</1> instead — it has native serial access and needs no browser setup.":
-      "Этот браузер не имеет доступа к последовательному порту, поэтому браузерная версия OBI-1 не может подключиться к Arduino. Используйте <1>настольное приложение</1> — у него собственный доступ к порту, и настройка браузера не нужна.",
+      "Этот браузер не имеет доступа к последовательному порту, поэтому браузерная «Диагностика» не может подключиться к Arduino. Используйте <1>настольное приложение</1> — у него собственный доступ к порту, и настройка браузера не нужна.",
     "Insert the battery": "Вставьте аккумулятор",
     "Place a battery in the holder so it makes contact with the interface pins.":
       "Установите аккумулятор в держатель так, чтобы он касался контактов интерфейса.",
@@ -244,7 +245,7 @@
 
     /* ---- setup.html ---- */
     "Build the interface, wire it to a battery, and flash the firmware — then read your pack with OBI-1. Everything runs in your browser.":
-      "Соберите интерфейс, подключите его к аккумулятору и залейте прошивку — затем считайте аккумулятор с помощью OBI-1. Всё работает в браузере.",
+      "Соберите интерфейс, подключите его к аккумулятору и залейте прошивку — затем считайте аккумулятор на странице «Диагностика». Всё работает в браузере.",
     "Jump to the wiring": "Перейти к схеме подключения",
     "Flash the firmware": "Залейте прошивку",
     "Read this before you start": "Прочтите перед началом",
@@ -305,13 +306,13 @@
       "Подключите плату к USB и залейте прошивку OBI прямо из браузера — Arduino IDE не нужна.",
     "Open the uploader →": "Открыть страницу прошивки →",
     "Open OBI-1, pick your board, and press Connect. It resets and identifies itself automatically.":
-      "Откройте OBI-1, выберите свою плату Arduino или ESP32 и нажмите «Подключить». Она перезагрузится и определится автоматически.",
-    "Open OBI-1 →": "Открыть OBI-1 →",
+      "Откройте «Диагностику», выберите свою плату Arduino или ESP32 и нажмите «Подключить». Она перезагрузится и определится автоматически.",
+    "Open OBI-1 →": "Открыть «Диагностику» →",
 
     /* ---- download.html ---- */
     "Get the desktop app for your <1>platform</1>": "Настольное приложение для вашей <1>платформы</1>",
     "The same OBI-1 experience as the browser version, wrapped in a self-contained app for Windows, macOS and Linux. No browser needed — serial access is built in. Nothing leaves your machine.":
-      "Тот же OBI-1, что и в браузере, в виде самостоятельного приложения для Windows, macOS и Linux. Браузер не нужен — доступ к последовательному порту встроен. Данные не покидают ваш компьютер.",
+      "Та же «Диагностика», что и в браузере, в виде самостоятельного приложения для Windows, macOS и Linux. Браузер не нужен — доступ к последовательному порту встроен. Данные не покидают ваш компьютер.",
     "Download now": "Скачать",
     "Try it in the browser": "Попробовать в браузере",
     "Checking for the latest release…": "Проверка последнего релиза…",
@@ -338,7 +339,7 @@
       "Доступ к последовательному порту встроен в приложение, поэтому ничего не нужно устанавливать и настраивать заранее. Просто запустите и подключайтесь.",
     "Offline and private": "Офлайн и приватно",
     "The app bundles the OBI-1 page itself. It works without internet, and your battery data never leaves your machine.":
-      "Страница OBI-1 встроена в приложение. Оно работает без интернета, а данные аккумулятора не покидают ваш компьютер.",
+      "Страница «Диагностика» встроена в приложение. Оно работает без интернета, а данные аккумулятора не покидают ваш компьютер.",
     "Always up to date": "Всегда актуально",
     "Downloads come from GitHub Releases. Every new tag builds fresh installers in CI, so you always grab the latest firmware.":
       "Файлы скачиваются из GitHub Releases. Каждый новый тег собирает свежие установщики в CI, так что вы всегда получаете последнюю версию.",
@@ -380,7 +381,7 @@
     "ATmega328P · optiboot @ 115200/57600 baud": "ATmega328P · optiboot, 115200/57600 бод",
     "SuperMini · esptool @ 115200 baud": "SuperMini · esptool, 115200 бод",
     "Ready. Plug in your Arduino and press the button.": "Готово к работе. Подключите диагностическое устройство и нажмите кнопку.",
-    "Continue to OBI-1 →": "Перейти к OBI-1 →",
+    "Continue to OBI-1 →": "Перейти к диагностике →",
     "Advanced": "Дополнительно",
     "Firmware image": "Образ прошивки",
     "Bundled firmware": "Встроенная прошивка",
