@@ -1,5 +1,6 @@
 /* QuasarBattery fork only (not part of upstream): "Reset charge count" button
-   for the LXT module, available only with the QuasarOBI reader firmware.
+   and a working "Reset battery message" (unlock) for the LXT module, both only
+   with the QuasarOBI reader firmware.
 
    Kept out of the upstream files so nightly upstream merges stay conflict-free:
    the button is injected into the LXT widget by wrapping its createWidget(),
@@ -210,6 +211,88 @@
     }
   }
 
+  /* ---- "Reset battery message": unlock as PocketOBI does (unlock.cpp) ----
+     Clear the charger-lock nibble 34, recompute the checksums, write the
+     message (0x41), let the BMS commit it (EN low for a while), then clear the
+     internal error register (test mode, 33 DA 04, exit). The failure code
+     (nibble 40) is left as is, like PocketOBI. */
+  function repairedMessage(msg) {
+    const d = Uint8Array.from(msg);
+    setNyb(d, 34, 0);
+    for (const [at, a, b] of SUMS) setNyb(d, at, nybSum(d, a, b));
+    return d;
+  }
+
+  async function resetMessage(button, widget) {
+    if (!live()) {
+      modal("Error", "Serial port is not open. Please connect to the Arduino first.");
+      return;
+    }
+    button.disabled = true;
+    try {
+      const model = await request(0xcc, [0xdc, 0x0c], 16);
+      if (model.every((b) => b === 0xff)) {
+        modal("Limited", "This model only supports diagnostics");
+        return;
+      }
+      const a = await readMessage();
+      const b = await readMessage();
+      if (!same(a.rom, b.rom) || !same(a.msg, b.msg) || a.rom.every((x) => x === 0xff)) {
+        modal("Data Error", "The battery message differs between two reads. Reinsert the battery and read it again.");
+        return;
+      }
+      const fixed = repairedMessage(a.msg);
+      const oldHex = hexDump(a.msg);
+      if (same(fixed, a.msg)) {
+        modal("Reset battery message", "The battery message is already valid: no charger lock and all checksums correct. Nothing was written.");
+        return;
+      }
+      const ok = await confirmDialog(
+        "Reset battery message",
+        "The charger lock will be cleared and the checksums recomputed. Current battery message (save it):\n" +
+          oldHex + "\n\nNew battery message:\n" + hexDump(fixed) + "\n\nDo not remove the battery during the write.",
+        "Write"
+      );
+      if (!ok) return;
+      debug.info("Battery message before reset: " + oldHex);
+
+      await writeMessage(fixed);
+      await sleep(3500); /* EN low: the BMS commits the message */
+      await request(0x33, [0xd9, 0x96, 0xa5], 9);
+      await request(0x33, [0xda, 0x04], 9);
+      await request(0xcc, [0xd9, 0xff, 0xff], 1);
+      await sleep(500);
+
+      const c = await readMessage();
+      if (!same(c.rom, a.rom) || !sumsOk(c.msg) || nyb(c.msg, 34) !== 0) {
+        modal(
+          "Data Error",
+          "The battery message was not reset. Battery message now:\n" + hexDump(c.msg) +
+            "\n\nBefore:\n" + oldHex
+        );
+        return;
+      }
+      toast("Battery message reset");
+      if (widget) await widget.readBattery();
+    } catch (e) {
+      modal("Connection Error", "Lost communication while resetting battery message:\n\n" + e.message);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  /* Can this pack be written (charge count, unlock)? Same rule as PocketOBI:
+     a standard frame and an ASCII model; not the old F0513 BMS (model all FF)
+     and not a 4-cell 14.4 V pack (BL14xx, read-only in PocketOBI, #28). */
+  async function packWritable() {
+    const model = await request(0xcc, [0xdc, 0x0c], 16);
+    if (model.every((b) => b === 0xff)) return false;
+    const name = String.fromCharCode(...model.slice(0, 7));
+    if (!/^BL\d/.test(name) || name.startsWith("BL14")) return false;
+    const m = await readMessage();
+    return !m.rom.every((b) => b === 0xff);
+  }
+
   /* ---- inject the button into the LXT widget ---- */
   const lxt = OBI.modules["lxt"];
   const origCreate = lxt.createWidget;
@@ -225,18 +308,35 @@
     after.insertAdjacentElement("afterend", button);
     button.addEventListener("click", () => resetCycles(button, widget));
 
+    /* Replace the upstream "Reset battery message" handler (Not Implemented):
+       a clone has no listeners. Stock firmware keeps the upstream message. */
+    let ours = false;
+    const oldMsgButton = container.querySelector('[data-action="reset-message"]');
+    let msgButton = null;
+    if (oldMsgButton) {
+      msgButton = oldMsgButton.cloneNode(true);
+      msgButton.style.display = "none"; /* shown only for QuasarOBI and a writable pack */
+      oldMsgButton.replaceWith(msgButton);
+      msgButton.addEventListener("click", () => {
+        if (ours) resetMessage(msgButton, widget);
+      });
+    }
+
     const origRead = widget.readBattery;
     widget.readBattery = async function () {
       const ok = await origRead.apply(this, arguments);
+      ours = false;
       if (ok && live()) {
-        let ours = false;
         try {
-          ours = await isQuasarFirmware();
+          ours = (await isQuasarFirmware()) && (await packWritable());
         } catch (e) {
           debug.error("Firmware check failed: " + e.message);
         }
-        button.style.display = ours ? "" : "none";
-        button.disabled = !ours;
+      }
+      for (const b of [button, msgButton]) {
+        if (!b) continue;
+        b.style.display = ours ? "" : "none";
+        b.disabled = !ours;
       }
       return ok;
     };

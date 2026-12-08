@@ -237,6 +237,11 @@
     "The message was written, but leaving test mode was not confirmed":
       "Сообщение записано, но выход из тестового режима не подтверждён — переустановите аккумулятор",
     "Write failed": "Запись не удалась",
+    "Write": "Записать",
+    "Battery message reset": "Сообщение аккумулятора сброшено: запрет заряда снят",
+    "Lost communication while resetting battery message:": "Ошибка при сбросе сообщения аккумулятора:",
+    "The battery message is already valid: no charger lock and all checksums correct. Nothing was written.":
+      "Сообщение аккумулятора в порядке: запрета заряда нет, контрольные суммы верны. Ничего не записано.",
     "Lost communication while resetting the charge count:": "Ошибка при обнулении счётчика циклов:",
     "The battery message differs between two reads. Reinsert the battery and read it again.":
       "Сообщение аккумулятора различается между двумя чтениями. Переустановите аккумулятор и считайте его заново.",
@@ -433,6 +438,10 @@
     /* js/lxt-cycles.js (fork only) */
     [/^Charge count: (\d+) → 0\. Current battery message \(save it to restore the count\): ([0-9A-F ]+) Do not remove the battery during the write\.$/,
       "Циклы заряда: $1 → 0.\n\nТекущее сообщение аккумулятора (сохраните его, чтобы при необходимости вернуть счётчик):\n$2\n\nНе вынимайте аккумулятор во время записи."],
+    [/^The charger lock will be cleared and the checksums recomputed\. Current battery message \(save it\): ([0-9A-F ]+) New battery message: ([0-9A-F ]+) Do not remove the battery during the write\.$/,
+      "Будет снят запрет заряда и пересчитаны контрольные суммы. Текущее сообщение аккумулятора (сохраните его):\n$1\n\nНовое сообщение:\n$2\n\nНе вынимайте аккумулятор во время записи."],
+    [/^The battery message was not reset\. Battery message now: ([0-9A-F ]+) Before: ([0-9A-F ]+)$/,
+      "Сообщение не сброшено. Сообщение аккумулятора сейчас:\n$1\n\nДо записи:\n$2"],
     [/^The charge count was not reset\. Battery message now: ([0-9A-F ]+) Before: ([0-9A-F ]+)$/,
       "Счётчик не обнулён. Сообщение аккумулятора сейчас:\n$1\n\nДо записи:\n$2"],
     [/^No valid response from the reader \(command (\w+)\)$/, "Нет корректного ответа от диагностического устройства (команда $1)"],
