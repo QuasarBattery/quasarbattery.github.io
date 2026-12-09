@@ -129,9 +129,12 @@
     1: "The reader rejected the new battery message",
     2: "Test mode was not confirmed",
     3: "The battery did not return its message to the arm command",
-    4: "The message was written, but leaving test mode was not confirmed",
   };
 
+  /* Returns false if the message was stored but the BMS did not confirm
+     leaving test mode (status 4). A BL1850B answers so after every store
+     (04 FF), even with the firmware's three exit attempts; a later exit is
+     confirmed. The callers read the message back, so status 4 is not an error. */
   async function writeMessage(msg) {
     conn.clear();
     await send(0x41, Array.from(msg), 2);
@@ -140,9 +143,14 @@
     if (r.length !== 4 || r[0] !== 0x41 || r[1] !== 2) {
       throw new Error("No valid response from the reader (command 41)");
     }
+    if (r[2] === 4) {
+      debug.info("Leaving test mode after the write was not confirmed (" + hexDump(r.slice(2)) + ")");
+      return false;
+    }
     if (r[2] !== 0) {
       throw new Error((WRITE_ERRORS[r[2]] || "Write failed") + " (" + hexDump(r.slice(2)) + ")");
     }
+    return true;
   }
 
   async function resetCycles(button, widget) {
@@ -180,8 +188,9 @@
 
       const msg = Uint8Array.from(a.msg);
       setCycles(msg, 0);
-      await writeMessage(msg);
+      const exited = await writeMessage(msg);
       await sleep(3500);
+      if (!exited) await request(0xcc, [0xd9, 0xff, 0xff], 1); /* leave test mode again */
 
       const c = await readMessage();
       if (!same(c.rom, a.rom) || !sumsOk(c.msg) || getCycles(c.msg) !== 0) {
@@ -202,13 +211,16 @@
   }
 
   /* ---- "Reset battery message": unlock as PocketOBI does (unlock.cpp) ----
-     Clear the charger-lock nibble 34, recompute the checksums, write the
-     message (0x41), let the BMS commit it (EN low for a while), then clear the
-     internal error register (test mode, 33 DA 04, exit). The failure code
-     (nibble 40) is left as is, like PocketOBI. */
+     Clear the charger-lock nibble 34 and the failure code (nibble 40),
+     recompute the checksums, write the message (0x41), let the BMS commit it
+     (EN low for a while), then clear the internal error register (test mode,
+     33 DA 04, exit). PocketOBI leaves the failure code; a BL1850B kept code 3
+     until it was written as 0 and DA 04 followed. Code 15 (capacity below
+     70 % of rated) is a real state of the pack and is kept. */
   function repairedMessage(msg) {
     const d = Uint8Array.from(msg);
     setNyb(d, 34, 0);
+    if (nyb(d, 40) !== 15) setNyb(d, 40, 0);
     for (const [at, a, b] of SUMS) setNyb(d, at, nybSum(d, a, b));
     return d;
   }
@@ -234,19 +246,19 @@
       const fixed = repairedMessage(a.msg);
       const oldHex = hexDump(a.msg);
       if (same(fixed, a.msg)) {
-        modal("Reset battery message", "The battery message is already valid: no charger lock and all checksums correct. Nothing was written.");
+        modal("Reset battery message", "The battery message is already valid: no charger lock, no failure code to clear and all checksums correct. Nothing was written.");
         return;
       }
       const ok = await confirmDialog(
         "Reset battery message",
-        "The charger lock will be cleared and the checksums recomputed. Current battery message (save it):\n" +
+        "The charger lock and the failure code (except 15, capacity below 70 %) will be cleared and the checksums recomputed. Current battery message (save it):\n" +
           oldHex + "\n\nNew battery message:\n" + hexDump(fixed) + "\n\nDo not remove the battery during the write.",
         "Write"
       );
       if (!ok) return;
       debug.info("Battery message before reset: " + oldHex);
 
-      await writeMessage(fixed);
+      await writeMessage(fixed); /* an unconfirmed exit (status 4) is fine: test mode is left below */
       await sleep(3500); /* EN low: the BMS commits the message */
       await request(0x33, [0xd9, 0x96, 0xa5], 9);
       await request(0x33, [0xda, 0x04], 9);
@@ -254,7 +266,7 @@
       await sleep(500);
 
       const c = await readMessage();
-      if (!same(c.rom, a.rom) || !sumsOk(c.msg) || nyb(c.msg, 34) !== 0) {
+      if (!same(c.rom, a.rom) || !sumsOk(c.msg) || nyb(c.msg, 34) !== 0 || nyb(c.msg, 40) !== nyb(fixed, 40)) {
         modal(
           "Data Error",
           "The battery message was not reset. Battery message now:\n" + hexDump(c.msg) +
