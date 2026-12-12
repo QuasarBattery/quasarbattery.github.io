@@ -250,7 +250,7 @@
     const a = await readMessage(c);
     const model = await request(c, 0xcc, [0xdc, 0x0c], 16);
     const b = await readMessage(c);
-    if (!same(a.rom, b.rom) || !same(a.msg, b.msg) || allAre(a.rom, 0xff)) {
+    if (!same(a.rom, b.rom) || !sameMessage(a.msg, b.msg) || allAre(a.rom, 0xff)) {
       await modal("Data Error", "The battery message differs between two reads. Reinsert the battery and read it again.");
       return null;
     }
@@ -262,12 +262,12 @@
       await modal("Data Error", "The battery message looks empty or truncated. Nothing was written. Reinsert the battery and read it again.");
       return null;
     }
-    return a;
+    return b;
   }
 
   /* Nibbles the BMS updates by itself at any time: bytes 8-9 and 24, and the
      checksums covering them (CS1 = nibble 42, CS4 = nibble 63). Seen on a
-     BL1860B clone: 14 14 -> 34 34 between two reads, CS1 F5 -> F9. */
+     BL1860B clone: 14 14 -> 34 34 -> 54 54 over three sessions, CS1 F5 -> F9 -> FD. */
   const LIVE_NIBBLES = new Set([16, 17, 18, 19, 42, 48, 49, 63]);
   const sameMessage = (x, y) => {
     for (let n = 0; n < 64; n++) if (!LIVE_NIBBLES.has(n) && nyb(x, n) !== nyb(y, n)) return false;
