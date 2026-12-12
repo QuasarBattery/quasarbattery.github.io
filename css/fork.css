@@ -6,7 +6,8 @@
   max-height: none;
 }
 
-/* Debug log: twice the visible lines of upstream tool.css (180px, about 9 lines). */
+/* Debug log: about 36 lines (upstream tool.css: 180px, about 9), enough for a whole
+   "Reset battery message" run with its reread (31 lines). */
 .debug-drawer #debug-text {
-  max-height: 360px;
+  max-height: 690px;
 }
