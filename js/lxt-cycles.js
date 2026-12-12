@@ -539,6 +539,58 @@
     }
   }
 
+  /* ---- internal BMS counters: read-only, BMS type 0 only (it answers CC DC 0B
+     with 16 bytes and 06). Addresses from rosvall/makita-lxt-protocol, checked
+     on BL1815N, BL1830B, BL1850B; the overload formula is PocketOBI's. ---- */
+  const COUNTER_ROWS = ["Health, mAh (%)", "Overdischarges", "Overloads"];
+
+  async function readD4(c, addr, n) {
+    const r = await request(c, 0xcc, [0xd4, addr & 0xff, addr >> 8, n], n + 1);
+    if (r[n] !== 0x06) throw new Error("No 06 after CC D4 " + addr.toString(16).toUpperCase());
+    return r.slice(0, n);
+  }
+
+  /* Returns the row values, or null if the BMS is not type 0. */
+  async function readCounters(c) {
+    const type = await request(c, 0xcc, [0xdc, 0x0b], 17);
+    if (type[16] !== 0x06) return null;
+    const { msg } = await readMessage(c);
+    const h = await readD4(c, 0x150, 2);
+    const od = await readD4(c, 0x0ba, 1);
+    const b = await readD4(c, 0x08d, 7);
+    const mah = h[0] | (h[1] << 8);
+    const nominal = (((msg[16] & 0x0f) << 4) | (msg[16] >> 4)) * 100; /* passport capacity, Ah x 10 */
+    const ol = (((b[4] & 3) << 8) | b[3]) + ((b[0] >> 6) | ((b[1] & 0x3f) << 2)) +
+      ((b[5] >> 4) | ((b[6] & 0x0f) << 4));
+    return [
+      nominal ? mah + " (" + Math.round((mah * 100) / nominal) + " %)" : String(mah),
+      String(od[0]),
+      String(ol),
+    ];
+  }
+
+  /* Rows are added after the upstream table; the upstream insertBatteryData
+     is private to its widget. */
+  function setCounterRows(container, values) {
+    const tbody = container.querySelector("tbody");
+    if (!tbody) return;
+    COUNTER_ROWS.forEach((name, i) => {
+      let tr = tbody.querySelector('tr[data-counter="' + i + '"]');
+      if (!tr) {
+        tr = document.createElement("tr");
+        tr.dataset.counter = String(i);
+        const p = document.createElement("td");
+        p.textContent = name;
+        const v = document.createElement("td");
+        v.className = "value";
+        tr.append(p, v);
+        tr.addEventListener("click", () => tr.classList.toggle("selected"));
+        tbody.appendChild(tr);
+      }
+      tr.querySelector("td.value").textContent = values ? values[i] : "";
+    });
+  }
+
   /* ---- one owner of the port: our operations and every battery read ---- */
   let busy = false;
   let internalRead = false;
@@ -609,12 +661,22 @@
       });
     }
 
+    const clearButton = container.querySelector('[data-action="clear"]');
+    if (clearButton) clearButton.addEventListener("click", () => setCounterRows(container, null));
+
     const origReadBattery = widget.readBattery;
     async function readAndCheck() {
       widgetUpdated = true;
       const ok = await origReadBattery.apply(widget, arguments);
       ours = false;
       if (ok && live()) {
+        let values = null;
+        try {
+          values = (await readCounters(conn)) || ["—", "—", "—"];
+        } catch (e) {
+          debug.error("Counter read failed: " + e.message);
+        }
+        setCounterRows(container, values);
         try {
           ours = (await isQuasarFirmware(conn)) && (await packWritable(conn));
         } catch (e) {
