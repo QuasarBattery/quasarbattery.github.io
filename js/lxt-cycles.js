@@ -265,12 +265,23 @@
     return a;
   }
 
-  /* Right after the confirmation: the same battery with the same message. */
+  /* Nibbles the BMS updates by itself at any time: bytes 8-9 and 24, and the
+     checksums covering them (CS1 = nibble 42, CS4 = nibble 63). Seen on a
+     BL1860B clone: 14 14 -> 34 34 between two reads, CS1 F5 -> F9. */
+  const LIVE_NIBBLES = new Set([16, 17, 18, 19, 42, 48, 49, 63]);
+  const sameMessage = (x, y) => {
+    for (let n = 0; n < 64; n++) if (!LIVE_NIBBLES.has(n) && nyb(x, n) !== nyb(y, n)) return false;
+    return true;
+  };
+
+  /* Right after the confirmation: the same battery with the same message
+     (apart from the nibbles the BMS updates itself). Returns the fresh read,
+     which the caller writes from, or null. */
   async function unchanged(c, a) {
     const f = await readMessage(c);
-    if (same(f.rom, a.rom) && same(f.msg, a.msg)) return true;
+    if (same(f.rom, a.rom) && sameMessage(f.msg, a.msg)) return f;
     await modal("Data Error", "The battery or its message changed since it was read. Nothing was written. Read the battery again.");
-    return false;
+    return null;
   }
 
   /* Sends 0x41 and handles every status but 0 and 4 (no store was sent then).
@@ -384,7 +395,8 @@
         "Reset to 0"
       );
       if (!ok) return;
-      if (!(await unchanged(c, a))) return;
+      a = await unchanged(c, a);
+      if (!a) return;
       const backupOk = saveBackup("reset-cycles", a.rom, a.msg);
 
       msg = Uint8Array.from(a.msg);
@@ -471,7 +483,8 @@
           "Clear"
         );
         if (!ok) return;
-        if (!(await unchanged(c, a))) return;
+        a = await unchanged(c, a);
+        if (!a) return;
         const { daOk, exitOk } = await clearErrorRegister(c, a.rom, st);
         const parts = [];
         if (!daOk) parts.push(DA_TAIL);
@@ -494,7 +507,9 @@
         "Write"
       );
       if (!ok) return;
-      if (!(await unchanged(c, a))) return;
+      a = await unchanged(c, a);
+      if (!a) return;
+      fixed = repairedMessage(a.msg);
       const backupOk = saveBackup("reset-message", a.rom, a.msg);
 
       const status = await writeChecked(c, fixed, st);
