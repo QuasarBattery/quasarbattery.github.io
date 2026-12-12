@@ -238,13 +238,35 @@
     "Write": "Записать",
     "Battery message reset": "Сообщение аккумулятора сброшено: запрет заряда снят",
     "Lost communication while resetting battery message:": "Ошибка при сбросе сообщения аккумулятора:",
-    "The battery message is already valid: no charger lock, no failure code to clear and all checksums correct. Nothing was written.":
-      "Сообщение аккумулятора в порядке: запрета заряда нет, кода отказа для сброса нет, контрольные суммы верны. Ничего не записано.",
+    "The battery message is already valid: no charger lock, no failure code to clear and all checksums correct. Clear only the internal error register (DA 04)?":
+      "Сообщение аккумулятора в порядке: запрета заряда нет, кода отказа для сброса нет, контрольные суммы верны. Очистить только внутренний регистр ошибок (DA 04)?",
+    "Internal error register cleared": "Внутренний регистр ошибок очищен",
+    "Warning": "Предупреждение",
+    "Write Error": "Ошибка записи",
+    "Unknown reader status": "Неизвестный ответ устройства",
+    "This battery model is read-only here.": "Эту модель аккумулятора здесь можно только читать.",
+    "The battery message looks empty or truncated. Nothing was written. Reinsert the battery and read it again.":
+      "Сообщение аккумулятора пустое или обрезанное. Ничего не записано. Переустановите аккумулятор и считайте его заново.",
+    "The battery or its message changed since it was read. Nothing was written. Read the battery again.":
+      "Аккумулятор или его сообщение изменились после чтения. Ничего не записано. Считайте аккумулятор заново.",
+    "Leaving test mode was not confirmed — remove and reinsert the battery, then press Read again.":
+      "Аккумулятор не подтвердил выход из тестового режима — выньте и вставьте его снова, затем считайте заново.",
+    "Clearing the internal error register (DA 04) was not confirmed — press Reset battery message again.":
+      "Очистка внутреннего регистра ошибок (DA 04) не подтверждена — нажмите «Сбросить сообщение аккумулятора» ещё раз.",
+    "The backup was not saved in the browser; copy the old message shown above.":
+      "Резервная копия не сохранилась в браузере; скопируйте старое сообщение, показанное выше.",
+    "The checksums are invalid. Use Reset battery message.":
+      "Контрольные суммы неверны. Нажмите «Сбросить сообщение аккумулятора».",
+    "The new message was written.": "Новое сообщение записано.",
+    "Nothing was written.": "Ничего не записано.",
+    "Outcome unknown: the message may or may not have been written.":
+      "Результат неизвестен: сообщение могло записаться, а могло и нет.",
+    "Connection changed": "Соединение сменилось",
     "Lost communication while resetting the charge count:": "Ошибка при обнулении счётчика циклов:",
     "The battery message differs between two reads. Reinsert the battery and read it again.":
       "Сообщение аккумулятора различается между двумя чтениями. Переустановите аккумулятор и считайте его заново.",
-    "The battery message checksums are invalid. The charge count was not changed.":
-      "Контрольные суммы сообщения аккумулятора неверны. Счётчик не изменён.",
+    "The battery message checksums are invalid. The charge count was not changed. Use Reset battery message first.":
+      "Контрольные суммы сообщения аккумулятора неверны. Счётчик не изменён. Сначала нажмите «Сбросить сообщение аккумулятора».",
 
     /* ---- setup.html ---- */
     "Build the interface, wire it to a battery, and flash the firmware — then read your pack with OBI-1. Everything runs in your browser.":
@@ -436,12 +458,24 @@
     /* js/lxt-cycles.js (fork only) */
     [/^Charge count: (\d+) → 0\. Current battery message \(save it to restore the count\): ([0-9A-F ]+) Do not remove the battery during the write\.$/,
       "Циклы заряда: $1 → 0.\n\nТекущее сообщение аккумулятора (сохраните его, чтобы при необходимости вернуть счётчик):\n$2\n\nНе вынимайте аккумулятор во время записи."],
-    [/^The charger lock and the failure code \(except 15, capacity below 70 %\) will be cleared and the checksums recomputed\. Current battery message \(save it\): ([0-9A-F ]+) New battery message: ([0-9A-F ]+) Do not remove the battery during the write\.$/,
-      "Будут сняты запрет заряда и код отказа (кроме 15 — ёмкость ниже 70 %), пересчитаны контрольные суммы. Текущее сообщение аккумулятора (сохраните его):\n$1\n\nНовое сообщение:\n$2\n\nНе вынимайте аккумулятор во время записи."],
+    [/^The charger lock and the failure code \(except 15, capacity below 70 %\) will be cleared and the checksums recomputed\.(.*?) Current battery message \(save it\): ([0-9A-F ]+) New battery message: ([0-9A-F ]+) Do not remove the battery during the write\.$/,
+      "Будут сняты запрет заряда и код отказа (кроме 15 — ёмкость ниже 70 %), пересчитаны контрольные суммы. $1 Текущее сообщение аккумулятора (сохраните его):\n$2\n\nНовое сообщение:\n$3\n\nНе вынимайте аккумулятор во время записи."],
     [/^The battery message was not reset\. Battery message now: ([0-9A-F ]+) Before: ([0-9A-F ]+)$/,
       "Сообщение не сброшено. Сообщение аккумулятора сейчас:\n$1\n\nДо записи:\n$2"],
-    [/^The charge count was not reset\. Battery message now: ([0-9A-F ]+) Before: ([0-9A-F ]+)$/,
-      "Счётчик не обнулён. Сообщение аккумулятора сейчас:\n$1\n\nДо записи:\n$2"],
+    [/^The charge count was not reset\. Battery message now: ([0-9A-F ]+?) Before: ([0-9A-F ]+?)( The .*|)$/,
+      "Счётчик не обнулён. Сообщение аккумулятора сейчас:\n$1\n\nДо записи:\n$2\n\n$3"],
+    [/^(.+) (Leaving test mode was not confirmed — remove and reinsert the battery, then press Read again\.)$/, "$1\n\n$2"],
+    [/^(.+) (The backup was not saved in the browser; copy the old message shown above\.)$/, "$1\n\n$2"],
+    [/^(.+) (Clearing the internal error register \(DA 04\) was not confirmed — press Reset battery message again\.)$/, "$1\n\n$2"],
+    [/^The message was written, but the BMS changed bytes ([\d, ]+)\.$/, "Сообщение записано, но BMS изменила байты $1."],
+    [/^The BMS set failure code (\d+)\. Use Reset battery message to clear it\.$/,
+      "BMS выставила код отказа $1. Нажмите «Сбросить сообщение аккумулятора», чтобы его снять."],
+    [/^Failure code now: (\d+)\. If the fault is real, the BMS will set it again\.(.*)$/,
+      "Текущий код отказа: $1. Если неисправность настоящая, BMS поставит его снова. $2"],
+    [/^Unusual checksum damage \((.+)\): check the message before writing\.$/,
+      "Необычная порча контрольных сумм ($1): проверьте сообщение перед записью."],
+    [/^(.+) (The new message was written\.|Nothing was written\.|Outcome unknown: the message may or may not have been written\.) Read the battery before trying again\. Battery message before the write: ([0-9A-F ]+)$/,
+      "$1\n\n$2 Считайте аккумулятор, прежде чем повторять.\n\nСообщение до записи:\n$3"],
     [/^No valid response from the reader \(command (\w+)\)$/, "Нет корректного ответа от диагностического устройства (команда $1)"],
     [/^(.+) \(([0-9A-F]{2} [0-9A-F]{2})\)$/, "$1 ($2)"],
     [/^Cell (\d) Voltage$/, "Напряжение ячейки $1"],

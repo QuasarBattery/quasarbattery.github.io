@@ -7,10 +7,15 @@
    and the raw serial connection is taken from SerialConnection.start().
 
    QuasarOBI firmware commands (stock ArduinoOBI answers both with "cmd 00"):
-     40          -> 'Q' 'B' <protocol> 00   identify
+     40          -> 'Q' 'B' <protocol> <revision>   identify
      41 + 32 B   -> <status> <detail>       write the battery message: test mode,
                                             CC F0 00 arm, 33 0F 00, 33 55 A5, exit,
-                                            all with EN held high. */
+                                            all with EN held high.
+
+   Safety rules (docs/SPEC_LXT_SAFETY.md): one owner of the port for the whole
+   operation; the battery is read again right after the confirmation; test mode
+   is left only on a confirmed 06; the result is checked by reading the message
+   back, and the user is told when the outcome is partial or unknown. */
 (function () {
   "use strict";
 
@@ -25,6 +30,7 @@
   };
 
   const live = () => conn && !conn.closed;
+  const alive = (c) => c && c === conn && !c.closed;
 
   /* ---- version suffix: QuasarOBI answers the version command with 4 bytes,
      "0.2.5" + 'q'. Upstream reads 3; the 4th byte is consumed here so it does
@@ -38,14 +44,21 @@
     return r;
   };
 
-  async function send(cmd, data, rspLen) {
-    const frame = [0x01, data.length, rspLen, cmd].concat(data);
-    debug.send(">> " + hexDump([cmd].concat(data)));
-    await conn.write(frame);
+  /* Every request goes to one connection; if the page reconnected meanwhile,
+     the operation stops instead of talking to the new port. */
+  function check(c) {
+    if (!alive(c)) throw new Error("Connection changed");
   }
 
-  async function recv(cmd, rspLen) {
-    const r = await conn.read(rspLen + 2, 3000);
+  async function send(c, cmd, data, rspLen) {
+    check(c);
+    const frame = [0x01, data.length, rspLen, cmd].concat(data);
+    debug.send(">> " + hexDump([cmd].concat(data)));
+    await c.write(frame);
+  }
+
+  async function recv(c, cmd, rspLen, timeoutMs) {
+    const r = await c.read(rspLen + 2, timeoutMs || 3000);
     debug.recv("<< " + hexDump(r));
     if (r.length !== rspLen + 2 || r[0] !== cmd || r[1] !== rspLen) {
       throw new Error("No valid response from the reader (command " + cmd.toString(16).toUpperCase() + ")");
@@ -53,10 +66,11 @@
     return r.slice(2);
   }
 
-  async function request(cmd, data, rspLen) {
-    conn.clear();
-    await send(cmd, data, rspLen);
-    return recv(cmd, rspLen);
+  async function request(c, cmd, data, rspLen, timeoutMs) {
+    check(c);
+    c.clear();
+    await send(c, cmd, data, rspLen);
+    return recv(c, cmd, rspLen, timeoutMs);
   }
 
   /* ---- the 32-byte battery message: nibble n = byte n>>1, odd n = high nibble ---- */
@@ -71,7 +85,8 @@
     return s & 0x0f;
   }
   const SUMS = [[41, 0, 15], [42, 16, 31], [43, 32, 40], [62, 44, 47], [63, 48, 61]];
-  const sumsOk = (d) => SUMS.every(([at, a, b]) => nyb(d, at) === nybSum(d, a, b));
+  const sumOk = (d, k) => nyb(d, SUMS[k][0]) === nybSum(d, SUMS[k][1], SUMS[k][2]);
+  const sumsOk = (d) => SUMS.every((_, k) => sumOk(d, k));
   const getCycles = (d) =>
     ((nyb(d, 52) & 1) << 12) | (nyb(d, 53) << 8) | (nyb(d, 54) << 4) | nyb(d, 55);
   function setCycles(d, n) {
@@ -82,11 +97,22 @@
     setNyb(d, 63, nybSum(d, 48, 61)); /* the count is covered only by this checksum */
   }
 
-  async function readMessage() {
-    const r = await request(0x33, [0xaa, 0x00], 40);
+  /* Bytes the BMS rewrites by itself when it saves the message (8-9, 24), and
+     the bytes holding the checksums and the failure code (20, 21, 31), which
+     are checked separately. */
+  const MASKED = new Set([8, 9, 24, 20, 21, 31]);
+  const changedBytes = (expected, got) => {
+    const out = [];
+    for (let i = 0; i < 32; i++) if (expected[i] !== got[i] && !MASKED.has(i)) out.push(i);
+    return out;
+  };
+
+  async function readMessage(c) {
+    const r = await request(c, 0x33, [0xaa, 0x00], 40);
     return { rom: r.slice(0, 8), msg: r.slice(8, 40) };
   }
   const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const allAre = (a, v) => a.every((x) => x === v);
 
   /* ---- confirmation dialog (upstream modal() has only OK) ---- */
   function confirmDialog(title, message, okLabel) {
@@ -115,13 +141,13 @@
   }
 
   /* ---- QuasarOBI firmware ---- */
-  async function isQuasarFirmware() {
-    conn.clear();
-    await send(0x40, [], 4);
-    const r = await conn.read(6, 1500); /* stock firmware sends only 40 00 */
+  async function isQuasarFirmware(c) {
+    c.clear();
+    await send(c, 0x40, [], 4);
+    const r = await c.read(6, 1500); /* stock firmware sends only 40 00 */
     debug.recv("<< " + hexDump(r));
     await sleep(50);
-    conn.clear();
+    c.clear();
     return r.length === 6 && r[0] === 0x40 && r[1] === 4 && r[2] === 0x51 && r[3] === 0x42 && r[4] >= 1;
   }
 
@@ -131,48 +157,222 @@
     3: "The battery did not return its message to the arm command",
   };
 
-  /* Returns false if the message was stored but the BMS did not confirm
-     leaving test mode (status 4). A BL1850B answers so after every store
-     (04 FF), even with the firmware's three exit attempts; a later exit is
-     confirmed. The callers read the message back, so status 4 is not an error. */
-  async function writeMessage(msg) {
-    conn.clear();
-    await send(0x41, Array.from(msg), 2);
-    const r = await conn.read(4, 8000);
+  /* Returns {status, detail}; throws only when the reader sent no valid 41 02
+     frame. Status 4 = stored, exit not confirmed (a BL1850B answers so after
+     every store); 1 = rejected before any 1-Wire traffic; 2, 3 = no store. */
+  async function writeMessage(c, msg) {
+    check(c);
+    c.clear();
+    await send(c, 0x41, Array.from(msg), 2);
+    const r = await c.read(4, 8000);
     debug.recv("<< " + hexDump(r));
     if (r.length !== 4 || r[0] !== 0x41 || r[1] !== 2) {
       throw new Error("No valid response from the reader (command 41)");
     }
-    if (r[2] === 4) {
-      debug.info("Leaving test mode after the write was not confirmed (" + hexDump(r.slice(2)) + ")");
-      return false;
-    }
-    if (r[2] !== 0) {
-      throw new Error((WRITE_ERRORS[r[2]] || "Write failed") + " (" + hexDump(r.slice(2)) + ")");
-    }
-    return true;
+    return { status: r[2], detail: r[3] };
   }
 
-  async function resetCycles(button, widget) {
-    if (!live()) {
-      modal("Error", "Serial port is not open. Please connect to the Arduino first.");
+  /* Leave test mode; true only on a confirmed 06. */
+  async function leaveTestMode(c) {
+    for (let i = 0; i < 3; i++) {
+      if (i) await sleep(400);
+      try {
+        const r = await request(c, 0xcc, [0xd9, 0xff, 0xff], 1, 1500);
+        debug.info("Leave test mode, attempt " + (i + 1) + ": " + hexDump(r));
+        if (r[0] === 0x06) return true;
+      } catch (e) {
+        debug.info("Leave test mode, attempt " + (i + 1) + " failed: " + e.message);
+        if (!alive(c)) return false;
+      }
+    }
+    return false;
+  }
+
+  /* Test mode -> 33 DA 04 -> exit, each step checked (ROM and 06). One retry
+     when the register clear was not confirmed but the battery is ours and
+     left test mode. DA 04 is never sent without a confirmed test mode. */
+  async function clearErrorRegister(c, rom, st) {
+    let daOk = false;
+    let exitOk = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      st.tmMaybeOn = true;
+      const tm = await request(c, 0x33, [0xd9, 0x96, 0xa5], 9);
+      debug.info("Test mode reply: " + hexDump(tm));
+      let romOk = same(tm.slice(0, 8), rom);
+      if (romOk && tm[8] === 0x06) {
+        const da = await request(c, 0x33, [0xda, 0x04], 9);
+        debug.info("DA 04 reply: " + hexDump(da));
+        romOk = same(da.slice(0, 8), rom);
+        daOk = romOk && da[8] === 0x06;
+      }
+      exitOk = await leaveTestMode(c);
+      st.tmMaybeOn = false;
+      if (daOk || !exitOk || !romOk) break;
+    }
+    return { daOk, exitOk };
+  }
+
+  /* ---- backup of the message before every write (browser storage) ---- */
+  function saveBackup(op, rom, msg) {
+    const hex = hexDump(msg);
+    debug.info("Backup (" + op + ") ROM " + hexDump(rom) + " message " + hex);
+    try {
+      const key = "quasar.lxt.backups";
+      const list = JSON.parse(localStorage.getItem(key) || "[]");
+      list.push({ t: new Date().toISOString(), op, rom: hexDump(rom), msg: hex });
+      localStorage.setItem(key, JSON.stringify(list.slice(-50)));
+      return true;
+    } catch (e) {
+      debug.error("Backup not saved in browser storage: " + e.message);
+      return false;
+    }
+  }
+
+  /* Can this pack be written? Same rule as PocketOBI: an ASCII model, not the
+     old F0513 BMS (model all FF) and not a 4-cell 14.4 V pack (BL14xx). */
+  function modelWritable(model) {
+    if (allAre(model, 0xff)) return false;
+    const name = String.fromCharCode(...model.slice(0, 7));
+    return /^BL\d/.test(name) && !name.startsWith("BL14");
+  }
+
+  async function packWritable(c) {
+    const model = await request(c, 0xcc, [0xdc, 0x0c], 16);
+    if (!modelWritable(model)) return false;
+    const m = await readMessage(c);
+    return !allAre(m.rom, 0xff);
+  }
+
+  /* Message, model, message: equal ROM and message on both sides of the model
+     read mean the model belongs to this battery. Returns the read, or null
+     after telling the user why nothing is written. */
+  async function readPack(c) {
+    const a = await readMessage(c);
+    const model = await request(c, 0xcc, [0xdc, 0x0c], 16);
+    const b = await readMessage(c);
+    if (!same(a.rom, b.rom) || !same(a.msg, b.msg) || allAre(a.rom, 0xff)) {
+      await modal("Data Error", "The battery message differs between two reads. Reinsert the battery and read it again.");
+      return null;
+    }
+    if (!modelWritable(model)) {
+      await modal("Limited", "This battery model is read-only here.");
+      return null;
+    }
+    if (allAre(a.rom, 0x00) || allAre(a.msg, 0x00) || allAre(a.msg, 0xff) || allAre(a.msg.slice(8), 0xff)) {
+      await modal("Data Error", "The battery message looks empty or truncated. Nothing was written. Reinsert the battery and read it again.");
+      return null;
+    }
+    return a;
+  }
+
+  /* Right after the confirmation: the same battery with the same message. */
+  async function unchanged(c, a) {
+    const f = await readMessage(c);
+    if (same(f.rom, a.rom) && same(f.msg, a.msg)) return true;
+    await modal("Data Error", "The battery or its message changed since it was read. Nothing was written. Read the battery again.");
+    return false;
+  }
+
+  /* Sends 0x41 and handles every status but 0 and 4 (no store was sent then).
+     Returns the status (0 or 4), or null after telling the user. */
+  async function writeChecked(c, msg, st) {
+    st.tmMaybeOn = true;
+    st.sent = true;
+    const { status, detail } = await writeMessage(c, msg);
+    const hex = " (" + hexDump([status, detail]) + ")";
+    if (status === 0) {
+      st.tmMaybeOn = false;
+      return 0;
+    }
+    if (status === 4) {
+      debug.info("Leaving test mode after the write was not confirmed" + hex);
+      return 4;
+    }
+    st.sent = false;
+    if (status === 1) {
+      st.tmMaybeOn = false;
+      await modal("Write Error", WRITE_ERRORS[1] + hex);
+      return null;
+    }
+    const exitOk = await leaveTestMode(c);
+    st.tmMaybeOn = false;
+    await modal(
+      "Write Error",
+      (WRITE_ERRORS[status] || "Unknown reader status") + hex + (exitOk ? "" : " " + EXIT_TAIL)
+    );
+    return null;
+  }
+
+  const EXIT_TAIL = "Leaving test mode was not confirmed — remove and reinsert the battery, then press Read again.";
+  const DA_TAIL = "Clearing the internal error register (DA 04) was not confirmed — press Reset battery message again.";
+  const BACKUP_TAIL = "The backup was not saved in the browser; copy the old message shown above.";
+
+  /* One message for a partial outcome; a toast only when everything is fine. */
+  async function report(success, parts) {
+    if (parts.length === 0) {
+      toast(success);
       return;
     }
-    button.disabled = true;
+    await modal("Warning", parts.join("\n\n"));
+  }
+
+  /* After an exception: leave test mode if it may be on, then, if a store may
+     have happened, read the message back to tell the user what is in the pack. */
+  async function afterException(c, st, a, written, heading, e) {
+    if (st.tmMaybeOn && alive(c)) {
+      try {
+        await leaveTestMode(c);
+      } catch (_) {}
+      st.tmMaybeOn = false;
+    }
+    if (!st.sent || !a || !written) {
+      await modal("Connection Error", heading + "\n\n" + e.message);
+      return;
+    }
+    let outcome = "Outcome unknown: the message may or may not have been written.";
+    if (alive(c)) {
+      try {
+        const r = await readMessage(c);
+        if (same(r.rom, a.rom)) {
+          /* exact match, or the new message with only the bytes the BMS
+             rewrites itself changed (and clearly not the old one) */
+          const likeNew = sumsOk(r.msg) && changedBytes(written, r.msg).length === 0 &&
+            changedBytes(a.msg, r.msg).length !== 0;
+          if (same(r.msg, written) || likeNew) outcome = "The new message was written.";
+          else if (same(r.msg, a.msg)) outcome = "Nothing was written.";
+        }
+      } catch (_) {}
+    }
+    await modal(
+      "Connection Error",
+      heading + "\n\n" + e.message + "\n\n" + outcome + " Read the battery before trying again. Battery message before the write: " + hexDump(a.msg)
+    );
+  }
+
+  /* Reads the widget again from inside the operation (the lock stays on). */
+  async function rereadWidget(widget) {
+    internalRead = true;
     try {
-      const model = await request(0xcc, [0xdc, 0x0c], 16);
-      if (model.every((b) => b === 0xff)) {
-        modal("Limited", "This model only supports diagnostics");
-        return;
-      }
-      const a = await readMessage();
-      const b = await readMessage();
-      if (!same(a.rom, b.rom) || !same(a.msg, b.msg) || a.rom.every((x) => x === 0xff)) {
-        modal("Data Error", "The battery message differs between two reads. Reinsert the battery and read it again.");
-        return;
-      }
+      await widget.readBattery();
+    } finally {
+      internalRead = false;
+    }
+  }
+
+  async function resetCycles(widget) {
+    const c = conn;
+    if (!alive(c)) {
+      await modal("Error", "Serial port is not open. Please connect to the Arduino first.");
+      return;
+    }
+    const st = { tmMaybeOn: false, sent: false };
+    let a = null;
+    let msg = null;
+    try {
+      a = await readPack(c);
+      if (!a) return;
       if (!sumsOk(a.msg)) {
-        modal("Data Error", "The battery message checksums are invalid. The charge count was not changed.");
+        await modal("Data Error", "The battery message checksums are invalid. The charge count was not changed. Use Reset battery message first.");
         return;
       }
       const cycles = getCycles(a.msg);
@@ -184,29 +384,53 @@
         "Reset to 0"
       );
       if (!ok) return;
-      debug.info("Battery message before reset: " + oldHex);
+      if (!(await unchanged(c, a))) return;
+      const backupOk = saveBackup("reset-cycles", a.rom, a.msg);
 
-      const msg = Uint8Array.from(a.msg);
+      msg = Uint8Array.from(a.msg);
       setCycles(msg, 0);
-      const exited = await writeMessage(msg);
-      await sleep(3500);
-      if (!exited) await request(0xcc, [0xd9, 0xff, 0xff], 1); /* leave test mode again */
-
-      const c = await readMessage();
-      if (!same(c.rom, a.rom) || !sumsOk(c.msg) || getCycles(c.msg) !== 0) {
-        modal(
-          "Data Error",
-          "The charge count was not reset. Battery message now:\n" + hexDump(c.msg) +
-            "\n\nBefore:\n" + oldHex
-        );
-        return;
+      const status = await writeChecked(c, msg, st);
+      if (status === null) return;
+      await sleep(3500); /* EN low: the BMS commits the message */
+      let exitOk = true;
+      if (status === 4) {
+        exitOk = await leaveTestMode(c);
+        st.tmMaybeOn = false;
       }
-      toast("Charge count reset to 0");
-      if (widget) await widget.readBattery();
+
+      const r = await readMessage(c);
+      const parts = [];
+      const ours = same(r.rom, a.rom);
+      if (!ours || !sumsOk(r.msg) || getCycles(r.msg) !== 0 ||
+          nyb(r.msg, 34) !== nyb(a.msg, 34) || nyb(r.msg, 40) !== nyb(a.msg, 40)) {
+        const code = nyb(r.msg, 40);
+        let hint = "";
+        if (ours && code !== 0 && code !== 15 && (code !== nyb(a.msg, 40) || !sumsOk(r.msg))) {
+          hint = " The BMS set failure code " + code + ". Use Reset battery message to clear it.";
+        } else if (ours && !sumsOk(r.msg)) {
+          hint = " The checksums are invalid. Use Reset battery message.";
+        }
+        parts.push("The charge count was not reset. Battery message now:\n" + hexDump(r.msg) +
+          "\n\nBefore:\n" + oldHex + hint);
+      } else {
+        const changed = changedBytes(msg, r.msg);
+        if (changed.length) {
+          debug.info("BMS changed bytes: " + changed.join(", "));
+          parts.push("The message was written, but the BMS changed bytes " + changed.join(", ") + ".");
+        }
+      }
+      if (!exitOk) parts.push(EXIT_TAIL);
+      if (!backupOk) parts.push(BACKUP_TAIL);
+      await report("Charge count reset to 0", parts);
+      if (ours && exitOk) await rereadWidget(widget);
     } catch (e) {
-      modal("Connection Error", "Lost communication while resetting the charge count:\n\n" + e.message);
+      await afterException(c, st, a, msg, "Lost communication while resetting the charge count:", e);
     } finally {
-      button.disabled = false;
+      if (st.tmMaybeOn && alive(c)) {
+        try {
+          await leaveTestMode(c);
+        } catch (_) {}
+      }
     }
   }
 
@@ -225,77 +449,133 @@
     return d;
   }
 
-  async function resetMessage(button, widget) {
-    if (!live()) {
-      modal("Error", "Serial port is not open. Please connect to the Arduino first.");
+  async function resetMessage(widget) {
+    const c = conn;
+    if (!alive(c)) {
+      await modal("Error", "Serial port is not open. Please connect to the Arduino first.");
       return;
     }
-    button.disabled = true;
+    const st = { tmMaybeOn: false, sent: false };
+    let a = null;
+    let fixed = null;
     try {
-      const model = await request(0xcc, [0xdc, 0x0c], 16);
-      if (model.every((b) => b === 0xff)) {
-        modal("Limited", "This model only supports diagnostics");
-        return;
-      }
-      const a = await readMessage();
-      const b = await readMessage();
-      if (!same(a.rom, b.rom) || !same(a.msg, b.msg) || a.rom.every((x) => x === 0xff)) {
-        modal("Data Error", "The battery message differs between two reads. Reinsert the battery and read it again.");
-        return;
-      }
-      const fixed = repairedMessage(a.msg);
+      a = await readPack(c);
+      if (!a) return;
+      fixed = repairedMessage(a.msg);
       const oldHex = hexDump(a.msg);
+
       if (same(fixed, a.msg)) {
-        modal("Reset battery message", "The battery message is already valid: no charger lock, no failure code to clear and all checksums correct. Nothing was written.");
+        const ok = await confirmDialog(
+          "Reset battery message",
+          "The battery message is already valid: no charger lock, no failure code to clear and all checksums correct. Clear only the internal error register (DA 04)?",
+          "Clear"
+        );
+        if (!ok) return;
+        if (!(await unchanged(c, a))) return;
+        const { daOk, exitOk } = await clearErrorRegister(c, a.rom, st);
+        const parts = [];
+        if (!daOk) parts.push(DA_TAIL);
+        if (!exitOk) parts.push(EXIT_TAIL);
+        await report("Internal error register cleared", parts);
+        if (exitOk) await rereadWidget(widget);
         return;
       }
+
+      const code = nyb(a.msg, 40);
+      const odd = [0, 3, 4].filter((k) => !sumOk(a.msg, k)).map((k) => "CS" + k);
+      let notes = "";
+      if (code !== 0 && code !== 15) notes += " Failure code now: " + code + ". If the fault is real, the BMS will set it again.";
+      if (odd.length) notes += " Unusual checksum damage (" + odd.join(", ") + "): check the message before writing.";
       const ok = await confirmDialog(
         "Reset battery message",
-        "The charger lock and the failure code (except 15, capacity below 70 %) will be cleared and the checksums recomputed. Current battery message (save it):\n" +
+        "The charger lock and the failure code (except 15, capacity below 70 %) will be cleared and the checksums recomputed." +
+          notes + " Current battery message (save it):\n" +
           oldHex + "\n\nNew battery message:\n" + hexDump(fixed) + "\n\nDo not remove the battery during the write.",
         "Write"
       );
       if (!ok) return;
-      debug.info("Battery message before reset: " + oldHex);
+      if (!(await unchanged(c, a))) return;
+      const backupOk = saveBackup("reset-message", a.rom, a.msg);
 
-      await writeMessage(fixed); /* an unconfirmed exit (status 4) is fine: test mode is left below */
+      const status = await writeChecked(c, fixed, st);
+      if (status === null) return;
       await sleep(3500); /* EN low: the BMS commits the message */
-      await request(0x33, [0xd9, 0x96, 0xa5], 9);
-      await request(0x33, [0xda, 0x04], 9);
-      await request(0xcc, [0xd9, 0xff, 0xff], 1);
+      let exitOk = true;
+      let daOk = false;
+      if (status === 4) {
+        exitOk = await leaveTestMode(c);
+        st.tmMaybeOn = false;
+      }
+      if (exitOk) ({ daOk, exitOk } = await clearErrorRegister(c, a.rom, st));
       await sleep(500);
 
-      const c = await readMessage();
-      if (!same(c.rom, a.rom) || !sumsOk(c.msg) || nyb(c.msg, 34) !== 0 || nyb(c.msg, 40) !== nyb(fixed, 40)) {
-        modal(
-          "Data Error",
-          "The battery message was not reset. Battery message now:\n" + hexDump(c.msg) +
-            "\n\nBefore:\n" + oldHex
-        );
-        return;
+      const r = await readMessage(c);
+      const parts = [];
+      const ours = same(r.rom, a.rom);
+      if (!ours || !sumsOk(r.msg) || nyb(r.msg, 34) !== 0 || nyb(r.msg, 40) !== nyb(fixed, 40) ||
+          getCycles(r.msg) !== getCycles(a.msg)) {
+        parts.push("The battery message was not reset. Battery message now:\n" + hexDump(r.msg) +
+          "\n\nBefore:\n" + oldHex);
+      } else {
+        const changed = changedBytes(fixed, r.msg);
+        if (changed.length) {
+          debug.info("BMS changed bytes: " + changed.join(", "));
+          parts.push("The message was written, but the BMS changed bytes " + changed.join(", ") + ".");
+        }
       }
-      toast("Battery message reset");
-      if (widget) await widget.readBattery();
+      if (!daOk) parts.push(DA_TAIL);
+      if (!exitOk) parts.push(EXIT_TAIL);
+      if (!backupOk) parts.push(BACKUP_TAIL);
+      await report("Battery message reset", parts);
+      if (ours && exitOk) await rereadWidget(widget);
     } catch (e) {
-      modal("Connection Error", "Lost communication while resetting battery message:\n\n" + e.message);
+      await afterException(c, st, a, fixed, "Lost communication while resetting battery message:", e);
     } finally {
-      button.disabled = false;
+      if (st.tmMaybeOn && alive(c)) {
+        try {
+          await leaveTestMode(c);
+        } catch (_) {}
+      }
     }
   }
 
-  /* Can this pack be written (charge count, unlock)? Same rule as PocketOBI:
-     a standard frame and an ASCII model; not the old F0513 BMS (model all FF)
-     and not a 4-cell 14.4 V pack (BL14xx, read-only in PocketOBI, #28). */
-  async function packWritable() {
-    const model = await request(0xcc, [0xdc, 0x0c], 16);
-    if (model.every((b) => b === 0xff)) return false;
-    const name = String.fromCharCode(...model.slice(0, 7));
-    if (!/^BL\d/.test(name) || name.startsWith("BL14")) return false;
-    const m = await readMessage();
-    return !m.rom.every((b) => b === 0xff);
+  /* ---- one owner of the port: our operations and every battery read ---- */
+  let busy = false;
+  let internalRead = false;
+  let widgetUpdated = false;
+  const PAGE_IDS = ["read-btn", "read-again-btn", "connect-btn", "module-select", "interface-select"];
+
+  /* Runs fn with every control that talks to the port disabled. Widget
+     buttons get their old state back unless a battery read set them; page
+     controls get their old state back, but the read buttons stay off when the
+     port was closed meanwhile. */
+  async function exclusive(container, fn) {
+    if (busy) return undefined;
+    busy = true;
+    widgetUpdated = false;
+    const saved = [];
+    try {
+      for (const el of container.querySelectorAll("button")) {
+        saved.push([el, el.disabled, false]);
+        el.disabled = true;
+      }
+      for (const id of PAGE_IDS) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        saved.push([el, el.disabled, true]);
+        el.disabled = true;
+      }
+      return await fn();
+    } finally {
+      for (const [el, was, page] of saved) {
+        if (!page && widgetUpdated) continue;
+        el.disabled = page && !live() && (el.id === "read-btn" || el.id === "read-again-btn") ? true : was;
+      }
+      busy = false;
+    }
   }
 
-  /* ---- inject the button into the LXT widget ---- */
+  /* ---- inject the buttons into the LXT widget ---- */
   const lxt = OBI.modules["lxt"];
   const origCreate = lxt.createWidget;
   lxt.createWidget = function (container) {
@@ -308,11 +588,16 @@
     button.style.display = "none"; /* shown only for the QuasarOBI firmware; tool.css sets display: block */
     button.textContent = "Reset charge count";
     after.insertAdjacentElement("afterend", button);
-    button.addEventListener("click", () => resetCycles(button, widget));
+
+    let ours = false;
+    const run = (op) => exclusive(container, () => op(widget));
+    button.addEventListener("click", () => {
+      if (ours) return run(resetCycles);
+    });
 
     /* Replace the upstream "Reset battery message" handler (Not Implemented):
-       a clone has no listeners. Stock firmware keeps the upstream message. */
-    let ours = false;
+       a clone has no listeners. With the stock firmware both of our buttons
+       stay hidden. */
     const oldMsgButton = container.querySelector('[data-action="reset-message"]');
     let msgButton = null;
     if (oldMsgButton) {
@@ -320,17 +605,18 @@
       msgButton.style.display = "none"; /* shown only for QuasarOBI and a writable pack */
       oldMsgButton.replaceWith(msgButton);
       msgButton.addEventListener("click", () => {
-        if (ours) resetMessage(msgButton, widget);
+        if (ours) return run(resetMessage);
       });
     }
 
-    const origRead = widget.readBattery;
-    widget.readBattery = async function () {
-      const ok = await origRead.apply(this, arguments);
+    const origReadBattery = widget.readBattery;
+    async function readAndCheck() {
+      widgetUpdated = true;
+      const ok = await origReadBattery.apply(widget, arguments);
       ours = false;
       if (ok && live()) {
         try {
-          ours = (await isQuasarFirmware()) && (await packWritable());
+          ours = (await isQuasarFirmware(conn)) && (await packWritable(conn));
         } catch (e) {
           debug.error("Firmware check failed: " + e.message);
         }
@@ -341,6 +627,12 @@
         b.disabled = !ours;
       }
       return ok;
+    }
+    widget.readBattery = async function () {
+      if (internalRead) return readAndCheck.apply(this, arguments);
+      if (busy) return false;
+      const ok = await exclusive(container, () => readAndCheck.apply(this, arguments));
+      return ok === true;
     };
     return widget;
   };
