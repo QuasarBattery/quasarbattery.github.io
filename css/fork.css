@@ -5,3 +5,8 @@
 .table-wrap {
   max-height: none;
 }
+
+/* Debug log: twice the visible lines of upstream tool.css (180px, about 9 lines). */
+.debug-drawer #debug-text {
+  max-height: 360px;
+}
