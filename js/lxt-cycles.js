@@ -566,10 +566,9 @@
   }
 
   /* Returns the row values, or null if the BMS is not type 0. */
-  async function readCounters(c) {
+  async function readCounters(c, msg) {
     const type = await request(c, 0xcc, [0xdc, 0x0b], 17);
     if (type[16] !== 0x06) return null;
-    const { msg } = await readMessage(c);
     const h = await readD4(c, 0x150, 2);
     const od = await readD4(c, 0x0ba, 1);
     const b = await readD4(c, 0x08d, 7);
@@ -604,6 +603,85 @@
       }
       tr.querySelector("td.value").textContent = values ? values[i] : "";
     });
+  }
+
+  /* ---- conclusion: what in the read data can stop the original charger ----
+     Thresholds: deep discharge 2.5 V per cell, imbalance 0.3 V (synrais, code 7),
+     charge temperature 0-50 °C (approximate). A clean result points to hardware:
+     the charger also checks the charge contact and the thermistor contact T,
+     which the reader cannot see. */
+  const u16 = (d, o) => d[o] | (d[o + 1] << 8);
+
+  /* Returns the conclusion lines (English; i18n.js translates them). */
+  function conclusion(msg, live, cellCount) {
+    const out = [];
+    const lock = nyb(msg, 34);
+    const code = nyb(msg, 40);
+    const badSums = SUMS.map((_, k) => k).filter((k) => !sumOk(msg, k)).map((k) => "CS" + k);
+    if (lock) out.push("Charger lock is set (nibble 34 = " + lock + "). Use Reset battery message.");
+    if (code === 15) out.push("Failure code 15: capacity below 70 %. The BMS sets it itself; it does not block the charger.");
+    else if (code) out.push("Failure code " + code + ". Use Reset battery message; if the fault is real, the BMS will set it again.");
+    if (badSums.length) out.push("Checksums invalid (" + badSums.join(", ") + "). Use Reset battery message.");
+    if (live) {
+      const cells = [2, 4, 6, 8, 10].slice(0, cellCount).map((o) => u16(live, o) / 1000);
+      cells.forEach((v, i) => {
+        const at = "Cell " + (i + 1) + ": " + v.toFixed(3) + " V";
+        if (v < 1) out.push(at + ", dead cell group or broken sense wire.");
+        else if (v < 2.5) out.push(at + ", below 2.5 V: deep discharge.");
+        else if (v > 4.25) out.push(at + ", above 4.25 V.");
+      });
+      const diff = Math.max(...cells) - Math.min(...cells);
+      if (diff > 0.3) out.push("Cell imbalance " + diff.toFixed(3) + " V (over 0.3 V): check the cells and their wires.");
+      for (const o of [14, 16]) {
+        const t = (u16(live, o) - 2731) / 10;
+        if (t < -30 || t > 100) out.push("Temperature sensor reads " + t.toFixed(1) + " °C: sensor fault.");
+        else if (t < 0 || t > 50) out.push("Temperature " + t.toFixed(1) + " °C: outside 0–50 °C, the charger waits.");
+      }
+    } else {
+      out.push("Live data not available: only the battery message was checked.");
+    }
+    if (!out.length || (out.length === 1 && !live)) {
+      out.push("No lock or fault found in the battery data.");
+      out.push("If the original charger still refuses (red and green blinking), look for a hardware fault: the fuse on the charge contact, the thermistor contact T, dirty contacts.");
+    }
+    return out;
+  }
+
+  /* Reads model, message and live data; returns { msg, lines }, or null for
+     an empty message. */
+  async function readConclusion(c) {
+    const model = await request(c, 0xcc, [0xdc, 0x0c], 16);
+    const { msg } = await readMessage(c);
+    if (allAre(msg, 0xff) || allAre(msg, 0x00)) return null;
+    let live = await request(c, 0xcc, [0xd7, 0x00, 0x00, 0xff], 29);
+    if (allAre(live.slice(0, 12), 0xff)) live = null;
+    const name = String.fromCharCode(...model.slice(0, 7));
+    return { msg, lines: conclusion(msg, live, name.startsWith("BL14") ? 4 : 5) };
+  }
+
+  /* One row, one text line per finding (each line is translated alone). */
+  function setConclusionRow(container, lines) {
+    const tbody = container.querySelector("tbody");
+    if (!tbody) return;
+    let tr = tbody.querySelector('tr[data-counter="conclusion"]');
+    if (!tr) {
+      tr = document.createElement("tr");
+      tr.dataset.counter = "conclusion";
+      const p = document.createElement("td");
+      p.textContent = "Conclusion";
+      const v = document.createElement("td");
+      v.className = "value";
+      tr.append(p, v);
+      tr.addEventListener("click", () => tr.classList.toggle("selected"));
+      tbody.appendChild(tr);
+    }
+    const v = tr.querySelector("td.value");
+    v.textContent = "";
+    for (const line of lines || []) {
+      const div = document.createElement("div");
+      div.textContent = line;
+      v.appendChild(div);
+    }
   }
 
   /* ---- one owner of the port: our operations and every battery read ---- */
@@ -677,7 +755,10 @@
     }
 
     const clearButton = container.querySelector('[data-action="clear"]');
-    if (clearButton) clearButton.addEventListener("click", () => setCounterRows(container, null));
+    if (clearButton) clearButton.addEventListener("click", () => {
+      setCounterRows(container, null);
+      setConclusionRow(container, null);
+    });
 
     const origReadBattery = widget.readBattery;
     async function readAndCheck() {
@@ -685,13 +766,21 @@
       const ok = await origReadBattery.apply(widget, arguments);
       ours = false;
       if (ok && live()) {
-        let values = null;
+        let found = null, values = null;
         try {
-          values = (await readCounters(conn)) || ["—", "—", "—"];
+          found = await readConclusion(conn);
         } catch (e) {
-          debug.error("Counter read failed: " + e.message);
+          debug.error("Conclusion failed: " + e.message);
+        }
+        if (found) {
+          try {
+            values = (await readCounters(conn, found.msg)) || ["—", "—", "—"];
+          } catch (e) {
+            debug.error("Counter read failed: " + e.message);
+          }
         }
         setCounterRows(container, values);
+        setConclusionRow(container, found ? found.lines : null);
         try {
           ours = (await isQuasarFirmware(conn)) && (await packWritable(conn));
         } catch (e) {

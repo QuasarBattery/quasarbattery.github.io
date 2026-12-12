@@ -200,6 +200,14 @@
     "Health, mAh (%)": "Здоровье, мА·ч (%)",
     "Overdischarges": "Переразряды",
     "Overloads": "Перегрузки",
+    "Conclusion": "Заключение",
+    "Failure code 15: capacity below 70 %. The BMS sets it itself; it does not block the charger.":
+      "Код отказа 15: ёмкость ниже 70 %. BMS ставит его сама, зарядку он не блокирует.",
+    "Live data not available: only the battery message was checked.":
+      "Текущие данные недоступны: проверено только сообщение аккумулятора.",
+    "No lock or fault found in the battery data.": "В данных аккумулятора нет блокировок и неисправностей.",
+    "If the original charger still refuses (red and green blinking), look for a hardware fault: the fuse on the charge contact, the thermistor contact T, dirty contacts.":
+      "Если оригинальное зарядное всё равно не заряжает (мигает красный и зелёный), ищите аппаратную неисправность: предохранитель зарядного контакта, контакт термодатчика T, загрязнённые контакты.",
     "LOCKED": "ЗАБЛОКИРОВАН",
     "UNLOCKED": "НЕ ЗАБЛОКИРОВАН",
     "Error": "Ошибка",
@@ -449,6 +457,23 @@
   /* Strings built at runtime from parts. $1…$9 are the captured groups,
      each of which is itself looked up in the dictionary. */
   var PATTERNS = [
+    [/^Charger lock is set \(nibble 34 = (\d+)\)\. Use Reset battery message\.$/,
+      "Стоит запрет заряда (полубайт 34 = $1). Нажмите «Сбросить сообщение аккумулятора»."],
+    [/^Failure code (\d+)\. Use Reset battery message; if the fault is real, the BMS will set it again\.$/,
+      "Код отказа $1. Нажмите «Сбросить сообщение аккумулятора»; если неисправность настоящая, BMS поставит его снова."],
+    [/^Checksums invalid \(([CS0-9, ]+)\)\. Use Reset battery message\.$/,
+      "Неверные контрольные суммы ($1). Нажмите «Сбросить сообщение аккумулятора»."],
+    [/^Cell (\d): ([\d.]+) V, dead cell group or broken sense wire\.$/,
+      "Ячейка $1: $2 В — мёртвая группа банок или оборван провод измерения."],
+    [/^Cell (\d): ([\d.]+) V, below 2\.5 V: deep discharge\.$/,
+      "Ячейка $1: $2 В, ниже 2,5 В — глубокий разряд."],
+    [/^Cell (\d): ([\d.]+) V, above 4\.25 V\.$/, "Ячейка $1: $2 В, выше 4,25 В."],
+    [/^Cell imbalance ([\d.]+) V \(over 0\.3 V\): check the cells and their wires\.$/,
+      "Разбаланс ячеек $1 В (больше 0,3 В): проверьте банки и провода к ним."],
+    [/^Temperature sensor reads (-?[\d.]+) °C: sensor fault\.$/,
+      "Датчик температуры показывает $1 °C — неисправен датчик."],
+    [/^Temperature (-?[\d.]+) °C: outside 0–50 °C, the charger waits\.$/,
+      "Температура $1 °C — вне 0–50 °C, зарядное будет ждать."],
     [/^Firmware version: (.*)$/, "Версия прошивки: $1"],
     [/^(.*) \(9600 baud\)$/, "$1 (9600 бод)"],
     [/^Connected to Arduino OBI \(firmware (.*)\)$/, "Подключено к Arduino OBI (прошивка $1)"],
