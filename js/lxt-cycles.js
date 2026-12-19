@@ -461,6 +461,48 @@
     return d;
   }
 
+  /* ---- cell check before an unlock (idea from PocketOBI, own code) ----
+     Blocks: a cell below 1 V (dead group or broken sense wire), above 4.3 V,
+     or a temperature sensor outside -30..100 °C. Warns: imbalance over 0.3 V
+     (stronger when the fullest cell is above 3.9 V), or live data unreadable.
+     A pack that charges and works is not locked and never reaches this check. */
+  async function cellCheck(c) {
+    const block = [];
+    const warn = [];
+    const live = await request(c, 0xcc, [0xd7, 0x00, 0x00, 0xff], 29);
+    if (allAre(live.slice(0, 12), 0xff)) {
+      warn.push("Cell voltages could not be read: the cells were not checked.");
+      return { block, warn };
+    }
+    const cells = [2, 4, 6, 8, 10].map((o) => u16(live, o) / 1000);
+    cells.forEach((v, i) => {
+      const at = "Cell " + (i + 1) + ": " + v.toFixed(3) + " V";
+      if (v < 1) block.push(at + ", dead cell group or broken sense wire.");
+      else if (v > 4.3) block.push(at + ", above 4.3 V: overcharged cell.");
+    });
+    for (const o of [14, 16]) {
+      const t = (u16(live, o) - 2731) / 10;
+      if (t < -30 || t > 100) block.push("Temperature sensor reads " + t.toFixed(1) + " °C: sensor fault.");
+    }
+    const max = Math.max(...cells);
+    const diff = max - Math.min(...cells);
+    if (diff > 0.3) {
+      warn.push(max > 3.9
+        ? "Cell imbalance " + diff.toFixed(3) + " V on a nearly full battery: a weak cell group is likely, charge it only under supervision."
+        : "Cell imbalance " + diff.toFixed(3) + " V (over 0.3 V): check the cells and their wires before unlocking.");
+    }
+    debug.info("Cell check: " + cells.map((v) => v.toFixed(3)).join(" ") + " V, block " + block.length + ", warn " + warn.length);
+    return { block, warn };
+  }
+
+  /* Tells the user why nothing is written; true when the unlock must stop. */
+  async function hardwareFault(hw) {
+    if (!hw.block.length) return false;
+    for (const line of hw.block) debug.info("Hardware fault: " + line);
+    await modal("Hardware Fault", "The battery is not unlocked: " + hw.block[0] + " Nothing was written.");
+    return true;
+  }
+
   async function resetMessage(widget) {
     const c = conn;
     if (!alive(c)) {
@@ -473,18 +515,22 @@
     try {
       a = await readPack(c);
       if (!a) return;
+      const hw = await cellCheck(c);
+      if (await hardwareFault(hw)) return;
+      const warnText = hw.warn.length ? " " + hw.warn.join(" ") : "";
       fixed = repairedMessage(a.msg);
       const oldHex = hexDump(a.msg);
 
       if (same(fixed, a.msg)) {
         const ok = await confirmDialog(
           "Reset battery message",
-          "The battery message is already valid: no charger lock, no failure code to clear and all checksums correct. Clear only the internal error register (DA 04)?",
+          "The battery message is already valid: no charger lock, no failure code to clear and all checksums correct. Clear only the internal error register (DA 04)?" + warnText,
           "Clear"
         );
         if (!ok) return;
         a = await unchanged(c, a);
         if (!a) return;
+        if (await hardwareFault(await cellCheck(c))) return;
         const { daOk, exitOk } = await clearErrorRegister(c, a.rom, st);
         const parts = [];
         if (!daOk) parts.push(DA_TAIL);
@@ -496,7 +542,7 @@
 
       const code = nyb(a.msg, 40);
       const odd = [0, 3, 4].filter((k) => !sumOk(a.msg, k)).map((k) => "CS" + k);
-      let notes = "";
+      let notes = warnText;
       if (code !== 0 && code !== 15) notes += " Failure code now: " + code + ". If the fault is real, the BMS will set it again.";
       if (odd.length) notes += " Unusual checksum damage (" + odd.join(", ") + "): check the message before writing.";
       const ok = await confirmDialog(
@@ -509,6 +555,7 @@
       if (!ok) return;
       a = await unchanged(c, a);
       if (!a) return;
+      if (await hardwareFault(await cellCheck(c))) return;
       fixed = repairedMessage(a.msg);
       const backupOk = saveBackup("reset-message", a.rom, a.msg);
 
